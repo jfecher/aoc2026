@@ -1,0 +1,23 @@
+// Day 1: Multiply together the 3 most common integers in the input
+import Std.IO.File.module, impl
+import Std.String.parse_i64
+import Std.Collections.SeqMap.module, impl
+import Std.Collections.Vec
+
+main () =
+    // just halt if we fail to parse an integer later
+    panic_on_fail do
+
+    // For each integer in the input, map it to how many times it appears
+    counts = File.open "input.txt" Read
+        |> map parse_i64
+        |> foldl (SeqMap.empty ()) fn map number ->
+            insert_with map number 1 (_ + 1)
+
+    // Sort each number so that those that appear the most times appear first
+    var numbers = Vec.of (key_copies counts)
+    sort_by numbers fn a b ->
+        // For part 2 just change this to <
+        counts.[a] > counts.[b]
+
+    println (numbers.[0].* * numbers.[1] * numbers.[2])
