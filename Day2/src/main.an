@@ -1,0 +1,22 @@
+char_to_waypoint c =
+    match c
+    | 'r' -> 0
+    | 'o' -> 1
+    | 'y' -> 2
+    | 'g' -> 3
+    | 'b' -> 4
+    | 'v' -> 5
+    | other -> panic "Invalid waypoint char '${other}'"
+
+main () =
+    abort_on_fail do
+    program = Std.IO.read_file "input.txt" |> trim
+    waypoints = chars program |> map char_to_waypoint
+    result = foldl waypoints 0 fn traveled next_waypoint ->
+        current_waypoint = traveled % 6
+        if next_waypoint > current_waypoint then
+            traveled + (next_waypoint - current_waypoint)
+        else
+            traveled + (6 - current_waypoint) + next_waypoint
+
+    println result
