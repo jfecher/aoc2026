@@ -1,0 +1,26 @@
+import Std.Collections.Vec
+import Std.Stream.count
+import Std.IO.read_file
+
+main () =
+    input = Std.IO.read_file "input.txt" |> trim ~> panic_on_fail
+    grid = Vec.of (lines input)
+
+    has_tree (x, y) = grid.[x].[y] == '#'
+
+    possible_square_coords (len grid)
+        |> filter fn (a, b, c, d) -> has_tree a and has_tree b and has_tree c and has_tree d
+        |> count
+        |> println
+
+/// Given an n x n grid, emit all the possible deduplicated
+/// square coordinates.
+/// Pain point: errors with just `do` instead of `move fn () ->`, bad error messages when this happens
+possible_square_coords (n: Usz) = move fn () ->
+    // Approach: find the top-left corner of each square at (i, j)
+    // and emit every possible square sharing that corner
+    for i in 0 .. n - 1 do
+        for j in 0 .. n - 1 do
+            // Top-left corner fixed on (i, j), now iterate over possible side lengths
+            for side_len in 1 .. min (n - i) (n - j) do
+                emit ((i, j), (i + side_len, j), (i, j + side_len), (i + side_len, j + side_len))
