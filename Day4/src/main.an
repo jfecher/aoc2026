@@ -1,0 +1,46 @@
+import Std.Stream.sum, iota, take
+import Std.String.trim, string_of
+import Std.Collections.Vec.module, type, impl
+
+main () =
+    Std.IO.read_file "input.txt" ~> panic_on_fail
+        |> trim
+        |> lines
+        |> map solve
+        |> sum 0
+        |> println
+
+solve (code: String) =
+    code = trim code
+    var solution = Vec.empty ()
+    // Try increasingly large solution lengths until we find a match
+    for i in 1 .. code.length + 1 do
+        // bad: 'No implicit found for type Copy (Maybe _) required by repeat' when `take` isn't imported
+        solution := Vec.of (repeat '?' |> take i)
+        if unify solution code then break
+
+    len solution
+
+// This should be in the stdlib
+repeat (elem: t) {Copy t} = move fn () ->
+    while true do emit elem
+
+unify (solution: mut Vec Char) (code: ref String): Bool can Panic, Mutate 'solution =
+    var code_offset = 0
+    while code_offset < Usz code.length do
+        // Bug: `min` requires both operands to have the same places.
+        //      This made writing with this with .len much more cumbersome
+        for i in 0 .. min (len solution) (Usz code.length - code_offset) do
+            if not unify_color solution.[i] code.[i + code_offset] then
+                return false
+
+        code_offset += len solution
+
+    // All offsets of the solution matched!
+    true
+
+unify_color (color: mut Char) (other: Char): Bool can Mutate 'color =
+    match color, other
+    | _, '?' -> true
+    | '?', c -> color := c; true
+    | a, b -> a == b
