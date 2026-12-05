@@ -1,0 +1,34 @@
+import AParser.Parse.spaces, parse, many, Parse, literal, take_while1
+import Std.String.parse_u32, string_of
+import Std.Collections.Vec.module, impl
+import Std.Collections.HashSet.module, type, impl
+import Std.Stream.sum, reduce
+
+import Day5.Main.replace, parse_buttons, Button, impl, octal
+
+main () =
+    input = "[9] [bksp] [oct] [1->9] [4] [/3] [*7] [*9] [0->7]"
+    parse_buttons input |> reachable |> sum 0 |> println
+
+/// Every number reachable from 0 by pressing any sequence of buttons
+reachable (buttons: Vec Button): HashSet U32 can Panic, Print =
+    var seen = HashSet.of [0]
+    var todo = Vec.of [0]
+
+    while pop todo is Some n do
+        for button in ref buttons do
+            next = calculate n button
+            if insert seen next then
+                push todo next
+
+    seen
+
+calculate (result: U32) (button: Button): U32 can Panic, Print =
+    cap n = if n < 10_000 then n else result
+    match button
+    | Button.Mul n -> cap (result * n)
+    | Button.Div n -> result / n
+    | Number n -> cap (10 * result + n)
+    | Replace n m -> replace (display result) n m
+    | Oct -> cap (octal result)
+    | Bksp -> result / 10
