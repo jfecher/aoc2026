@@ -1,0 +1,182 @@
+//! A small parser combinator library. Each parser is a function of type
+//! `fn Unit -> a can Fail, Parse, Panic`.
+import Std.Fail.Fail, fail, fail_if, try
+import Std.Char.is_whitespace
+import Std.Collections.Vec
+
+export Parse, mark, reset, succeed, satisfy, char_parser, literal, take_while1,
+    spaces, map, bind, pair, or_else, optional, many, many1, fold, fold1,
+    between, token, parse, keep_left, keep_right
+
+effect Parse =
+    // The character at the current position, or None at the end of input.
+    peek: fn Unit -> Maybe Char
+    // Consume the current character.
+    advance: fn Unit -> Unit
+    // The current position.
+    mark: fn Unit -> U32
+    // Return to a position given by mark.
+    reset: fn U32 -> Unit
+    // The text from the given position up to the current one.
+    slice: fn U32 -> String
+
+/// Parser closures differ in type, so the alias has to name the environment.
+type Parser t env = fn Unit [env] -> t can Fail, Parse, Panic
+
+/// Always succeed with x, consuming no input.
+succeed (x: a) {Clone a} =
+    move fn () -> clone x
+
+/// Consume a single character if it satisfies pred, otherwise fail.
+satisfy (pred: fn Char [env] -> Bool) =
+    move fn () ->
+        if peek () is Some c and pred c then
+            advance ()
+            c
+        else fail ()
+
+/// Match the given character.
+char_parser (expected: Char) =
+    satisfy (move fn c -> c == expected)
+
+/// Match the given string, returning it on success.
+literal (s: String) =
+    move fn () ->
+        start = mark ()
+        matched = try do
+            for expected in chars (clone s) do
+                if peek () is Some c and c == expected
+                then advance ()
+                else fail ()
+
+        if matched is None then
+            reset start
+            fail ()
+        clone s
+
+consume_while (pred: ref (fn Char [env] -> Bool)): Unit can Parse =
+    while peek () is Some c and pred c do advance ()
+
+/// Consume one or more characters satisfying pred, returning the matched text.
+take_while1 (pred: fn Char [env] -> Bool) =
+    move fn () ->
+        start = mark ()
+        consume_while pred
+        text = slice start
+        fail_if (text.length == 0)
+        text
+
+/// Skip zero or more whitespace characters. Never fails.
+spaces (): Unit can Fail, Parse = consume_while is_whitespace
+
+/// Transform a parser's result with f.
+map (p: Parser a env) (f: fn a [env2] -> b) =
+    move fn () -> f (p ())
+
+/// Run p, then run the parser f builds from its result.
+bind (p: Parser a env1) (f: fn a [env3] -> Parser b env2) {Drop env2 pure} =
+    move fn () ->
+        next = f (p ())
+        next ()
+
+/// Run p then q, returning both results as a pair.
+pair (p: Parser a env1) (q: Parser b env2) =
+    move fn () -> p (), q ()
+
+/// A failing parser may already have consumed input, so the position is restored.
+attempt (p: ref Parser a env): Maybe a can Parse, Panic =
+    saved = mark ()
+    result = try do p ()
+    if result is None then reset saved
+    result
+
+/// Run p, or q from the same position if p fails.
+or_else (p: Parser a env1) (q: Parser a env2) =
+    move fn () ->
+        match attempt p
+        | Some result -> result
+        | None -> q ()
+
+/// Run p, returning None without consuming input if it fails.
+optional (p: Parser a env) =
+    move fn () -> attempt p
+
+collect (p: ref Parser a env): Vec a can Parse, Panic =
+    var acc = Vec.empty ()
+    loop () ->
+        before = mark ()
+        match attempt p
+        | Some result ->
+            push acc result
+            // A parser that succeeds without consuming input would repeat forever.
+            if mark () != before then recur ()
+        | None -> ()
+    acc
+
+/// Apply p zero or more times, collecting the results. Never fails.
+/// Stops if p succeeds without consuming input.
+many (p: Parser a env) =
+    move fn () -> collect p
+
+/// Apply p one or more times, collecting the results.
+many1 (p: Parser a env) =
+    move fn () ->
+        result = collect p
+        fail_if (is_empty result)
+        result
+
+fold_from (p: ref Parser t env) (acc: r) (f: ref (fn r t [env2] -> r)): r can Parse, Panic =
+    match attempt p
+    | Some result -> fold_from p (f acc result) f
+    | None -> acc
+
+/// Apply p zero or more times, combining the results into init with f. Never fails.
+fold (p: Parser t env) (init: r) (f: fn r t [env2] -> r) {Clone r} =
+    move fn () -> fold_from p (clone init) f
+
+/// Apply p one or more times, combining the results with f.
+fold1 (p: Parser a env) (f: fn a a [env2] -> a) =
+    move fn () -> fold_from p (p ()) f
+
+/// Parse p surrounded by open and close, returning the result of p.
+between (open: Parser o env1) (close: Parser c env2) (p: Parser a env3) {Drop o pure} {Drop c pure} =
+    keep_right open (keep_left p close)
+
+/// Run left then right, returning the result of left.
+keep_left (left: Parser a env1) (right: Parser b env2) {Drop b pure} =
+    move fn () ->
+        result = left ()
+        right ()
+        result
+
+/// Run left then right, returning the result of right.
+keep_right (left: Parser a env1) (right: Parser b env2) {Drop a pure} =
+    move fn () ->
+        left ()
+        right ()
+
+/// Run p, then skip any trailing whitespace.
+token (p: Parser a env) =
+    keep_left p spaces
+
+/// Run p over the whole of text. Leading whitespace is skipped and p must
+/// consume the rest of the input.
+parse (p: Parser a env) (text: String) {Drop env e}: a can Fail, Panic, e =
+    var pos = 0
+    handle
+        spaces ()
+        result = p ()
+        fail_if (peek () is Some _)
+        result
+    | peek () ->
+        if pos >= text.length then resume None
+        else resume (Some (text.data.[Usz pos]))
+    | advance () ->
+        pos += 1
+        resume ()
+    | mark () -> resume pos
+    | reset saved ->
+        pos := saved
+        resume ()
+    | slice start ->
+        resume (substr (clone text) (Usz start) (Usz pos))

@@ -1,0 +1,114 @@
+import AParser.Parse.spaces, parse, many, Parse, literal, take_while1
+import Std.String.parse_u32, string_of
+import Std.Collections.Vec.module, impl
+import Std.Collections.HashSet.module, impl
+import Std.Stream.sum, reduce
+
+// Pain points:
+// 1. Remembering `move fn () ->` on stream functions
+// 2. Bad parser recovery with match exprs: `| Number n ->` with no branch
+// 3. Needing `| Button.Div n` because `Div` is in the Prelude
+// 4. Similar to 1, AParser fns returning fns, e.g. take_while1 needing to be called as (take_while1 ...) ()
+// 5. The usual manual impls: copy_button
+// 6. Vec is imported in the prelude, but the module is not so `Vec.empty` is an error
+// 7. Tried to write `import Std.Collections.Vec, impl` instead of `...Vec.module, impl`
+// 8. No String.replace for implementing Button.replace
+// 9. No oct conversion either
+// 10. Ante-ls hover over `push digits (n % 8)`, no result on push
+// 11. Ante-ls import code action broken
+// 12. Ante-ls double import when auto-completing imports
+// 13. AParser doesn't allow extra effects. Adding `Print` errors so no println debugging without extern hacks
+// 14. There should be a debugging version of println
+// 15. Same as 4, but caused `parse_button` to never parse any `literal "["` because it needed to be called again with (). No warnings from the compiler at all.
+// 16. `ante add https://github.com/jfecher/aparser` cloned AParser into `deps/aparser` which ante couldn't see without the  right caps.
+
+type Button =
+   | Number U32
+   | Mul U32
+   | Div U32
+   | Replace U32 U32
+   | Oct
+   | Bksp
+
+impl copy_button: Copy Button with (.*) = deref
+
+main () =
+    input = "[9] [bksp] [oct] [1->9] [4] [/3] [*7] [*9] [0->7]"
+    unique_nums = combinations (parse_buttons input)
+        |> map calculate
+        |> HashSet.of
+
+    println (sum unique_nums 0)
+
+/// Emit all combinations of size 3
+combinations (items: Vec Button) = move fn () ->
+    for i in 0 .. len items do
+        for j in 0 .. len items do
+            for k in 0 .. len items do
+                emit (items.[i].*, items.[j].*, items.[k].*)
+
+calculate ((a, b, c): Button, Button, Button): U32 can Panic, Print =
+    var result = 0u32
+    for button in [a, b, c] do
+        match button
+        | Button.Mul n -> result *= n
+        | Button.Div n -> result /= n
+        | Number n -> result := 10 * result + n
+        | Replace n m -> result := replace (display result) n m
+        | Oct -> result := octal result
+        | Bksp -> result /= 10
+
+    result
+
+/// Replace a given integer digit with another in the string
+/// Return the string parsed as a U32
+replace (s: String) (target: U32) (replacement: U32): U32 can Panic =
+    target = Char (U8 target + U8 '0')
+    replacement = Char (U8 replacement + U8 '0')
+    chars s
+        |> map (fn c -> if c == target then replacement else c)
+        |> string_of
+        |> parse_u32 ~> panic_on_fail
+
+octal (var n: U32): U32 can Panic =
+    var digits = Vec.empty ()
+    if n == 0 then return 0
+
+    while n != 0 do
+        push digits (n % 8)
+        n /= 8
+
+    reverse digits
+    reduce digits (fn acc digit -> 10 * acc + digit)
+        ~> panic_on_fail
+
+// Bug: need a space below after 2-3 slashes.
+// Bug2: Adding the comment above fixed the error in the comment below
+////////////////////////////// Parsing //////////////////////////////
+parse_buttons (input: String): Vec Button can Panic =
+    parse (many parse_button) input
+        ~> on_fail do Vec.empty ()
+
+parse_button (): Button can Parse, Fail =
+    spaces ()
+    (literal "[") ()
+
+    button = match Parse.peek ()
+        | Some 'o' -> (literal "oct") (); Button.Oct
+        | Some 'b' -> (literal "bksp") (); Bksp
+        | Some '*' -> Parse.advance (); Button.Mul (parse_int ())
+        | Some '/' -> Parse.advance (); Button.Div (parse_int ())
+        | _ ->
+            n = parse_int ()
+            if Parse.peek () is Some '-' then
+                (literal "->") ()
+                Replace n (parse_int ())
+            else
+                Number n
+
+    (literal "]") ()
+    button
+
+parse_int () =
+    (take_while1 (fn c -> c >= '0' and c <= '9')) ()
+        |> parse_u32
